@@ -30,6 +30,29 @@ def _curl(url: str, timeout: int, resolve: str | None = None, accept: str = "app
         return None
     return body
 
+def api_requires_key(origin: str) -> tuple[bool, str]:
+    """Check that OmniRoute rejects anonymous inference on this origin.
+
+    /login and /v1/models can require a login while inference stays open, so an
+    inference route is probed. Only a 401 counts as protected. The empty message
+    list keeps the probe from spending provider quota.
+    """
+    cmd = ["/usr/bin/curl", "-q", "--silent", "--noproxy", "*", "--proto", "=http,https",
+           "--max-time", "8", "-o", "/dev/null", "-w", "%{http_code}",
+           "-H", "Content-Type: application/json",
+           "--data", '{"model":"horizon-ai-auth-probe","messages":[]}',
+           "--url", origin.rstrip("/") + "/v1/chat/completions"]
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return False, "API authentication probe failed"
+    status = p.stdout.decode("ascii", "replace")
+    if p.returncode or status == "000":
+        return False, "API authentication probe failed"
+    if status != "401":
+        return False, f"anonymous /v1 request returned HTTP {status}, expected 401"
+    return True, "anonymous /v1 requests are rejected"
+
 def dns_query(resolver: str, host: str, qtype: str):
     raw = _curl(resolver + "?" + urlencode({"name": host, "type": qtype}), 5)
     if raw is None:

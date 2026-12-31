@@ -4,7 +4,7 @@ services:
     container_name: horizon-ai-webui
     restart: unless-stopped
     ports:
-      - "${WEBUI_PORT:-3001}:8080"
+      - "${WEBUI_BIND_HOST:-127.0.0.1}:${WEBUI_PORT:-3001}:8080"
     environment:
       OPENAI_API_BASE_URL: "http://omniroute:20128/v1"
       WEBUI_AUTH: "true"

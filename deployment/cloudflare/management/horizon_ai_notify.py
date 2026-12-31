@@ -19,6 +19,9 @@ import time
 from horizon_ai_health import URL_RE, verify
 
 RECIPIENT_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\Z")
+# sysexits codes msmtp returns only before it transmits a message: usage, unresolvable
+# host, failed connection, bad configuration. Resubmitting cannot create a duplicate.
+NOT_SUBMITTED = {64, 68, 75, 78}
 TERMINAL = {"accepted", "permanent", "uncertain", "in-flight"}
 
 def address_key(address):
@@ -99,7 +102,7 @@ def submit_mail(recipient, host, sender, smtp_config, smtp_account):
     try:
         result = subprocess.run(cmd, input=msg.as_bytes(), capture_output=True,
                                 timeout=25, check=False)
-    except FileNotFoundError:
+    except (FileNotFoundError, PermissionError):
         return "retry", "msmtp unavailable before submission"
     except subprocess.TimeoutExpired:
         return "uncertain", "msmtp timed out; automatic resubmission withheld"
@@ -110,6 +113,8 @@ def submit_mail(recipient, host, sender, smtp_config, smtp_account):
     if match:
         code = match.group(1).decode()
         return ("retry" if code.startswith("4") else "permanent"), f"SMTP {code}"
+    if result.returncode in NOT_SUBMITTED:
+        return "retry", f"msmtp exit {result.returncode}; message was not submitted"
     return "uncertain", f"msmtp exit {result.returncode}; no explicit SMTP rejection"
 
 def deliver_round(state_dir, host, recipients, sender, smtp_config, smtp_account, alive):

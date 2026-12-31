@@ -1,6 +1,33 @@
-"""Retry state for the Horizon AI notification worker."""
+"""Retry state for the Horizon AI tunnel supervisors and notification worker."""
 from dataclasses import dataclass
-from typing import Optional
+import time
+from typing import Callable, Optional
+
+
+def pause(seconds: float, stopping: Callable[[], bool]) -> None:
+    """Sleep in short steps so SIGTERM is honoured during long backoffs."""
+    deadline = time.monotonic() + seconds
+    while not stopping():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(1, remaining))
+
+
+@dataclass
+class TunnelBackoff:
+    """Delay between connectors; a connector that stayed up resets it."""
+    initial: int = 5
+    maximum: int = 300
+    stable_after: int = 600
+    current: int = 5
+
+    def next_delay(self, lifetime: float = 0) -> int:
+        if lifetime >= self.stable_after:
+            self.current = self.initial
+        delay = self.current
+        self.current = min(self.current * 2, self.maximum)
+        return delay
 
 
 @dataclass

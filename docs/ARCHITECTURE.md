@@ -25,7 +25,7 @@ The WebUI reaches OmniRoute over the shared Docker network using
 ### OmniRoute
 - Third-party AI API gateway and provider manager.
 - Dashboard, API, and Live WebSocket endpoints.
-- Redis dependency and persistent application data.
+- Redis dependency (on a private network the WebUI cannot reach) and persistent application data.
 - Creates the shared Docker network named `horizon-ai_default`.
 
 ### Deployment infrastructure
@@ -46,4 +46,5 @@ Sec Horizon Cloud is a separate Nextcloud deployment and is not part of this sta
 - Keep secrets in host-only `.env` and `/etc/horizon-ai` configuration files.
 - Keep databases and runtime state outside version control.
 - Preserve existing host data directories when updating Compose files.
+- Keep `REQUIRE_API_KEY=true`; the dashboard login does not protect `/v1`.
 - Expose OmniRoute only behind authentication or an auth-enforcing reverse proxy.

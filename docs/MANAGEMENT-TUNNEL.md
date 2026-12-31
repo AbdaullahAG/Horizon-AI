@@ -7,13 +7,15 @@ origin `http://127.0.0.1:20128` through a Cloudflare Quick Tunnel.
 
 - The supervisor owns the `cloudflared` process and retains the same connector through
   public DNS/HTTPS outages. It only creates a new tunnel after the connector exits.
+- The supervisor creates a tunnel only while OmniRoute rejects anonymous `/v1` requests
+  with `401` (`REQUIRE_API_KEY=true`).
 - The public verifier queries Cloudflare DNS-over-HTTPS and Google DNS-over-HTTPS,
   accepts only public A/AAAA addresses, pins HTTPS probes to those addresses, and
   retains normal certificate/hostname validation. It checks that `/login` contains
   `OmniRoute`.
 - The notification worker waits for public verification, then sends one message per
   configured recipient. State is durable and keyed by hostname + normalized recipient.
-- SMTP `4xx` outcomes are retryable. Explicit `5xx` outcomes are permanent. Timeouts
+- SMTP `4xx` outcomes and failures before transmission are retryable. Explicit `5xx` outcomes are permanent. Timeouts
   and unclear outcomes are `uncertain` and are not automatically resubmitted. An
   `in-flight` record found after a crash is also treated as uncertain.
 - Email failure is isolated from tunnel supervision. A healthy connector is not

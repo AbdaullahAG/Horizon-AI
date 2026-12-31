@@ -22,9 +22,13 @@ existing host directory containing OmniRoute's `/app/data`; do not point it at a
 empty directory during migration. For a new installation, choose a persistent,
 writable directory.
 
-Keep `APP_BIND_HOST=127.0.0.1` unless you have explicitly enabled OmniRoute API
-authentication or put an authentication-enforcing reverse proxy in front. Review
-`REQUIRE_API_KEY` and configure dashboard login before exposing the service.
+Keep `APP_BIND_HOST=127.0.0.1` and `REQUIRE_API_KEY=true`. The loopback bind alone is
+not enough: the management tunnel publishes port 20128, which serves `/v1` as well as
+the dashboard, and the dashboard password does not protect `/v1` inference.
+
+`OMNIROUTE_IMAGE` is pinned to a release. If your installation already runs a newer
+version, set it to that version rather than downgrading. Back up `OMNIROUTE_DATA_DIR`
+before upgrading.
 
 Start OmniRoute:
 
@@ -32,7 +36,17 @@ Start OmniRoute:
 docker compose up -d
 ```
 
-Dashboard default: `http://127.0.0.1:20128`.
+Dashboard default: `http://127.0.0.1:20128`. Complete the onboarding wizard, set a login
+password (skipping that step turns dashboard login off), and create an API key for the
+WebUI.
+
+Confirm that anonymous inference is rejected. This must print `401`:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:20128/v1/chat/completions -H 'Content-Type: application/json' -d '{"model":"probe","messages":[]}'
+```
+
+A `401` from `/v1/models` does not prove this; that route follows the dashboard login.
 
 This Compose project creates the shared Docker network `horizon-ai_default`.
 
@@ -49,7 +63,15 @@ cp .env.example .env
 
 Edit `WEBUI_IMAGE`, `WEBUI_PORT`, and `WEBUI_DATA_DIR`. For an existing deployment,
 keep `WEBUI_DATA_DIR` pointed at the current host data directory to retain accounts,
-settings, and uploaded data. The default port is 3001.
+settings, and uploaded data. The default port is 3001, published on `127.0.0.1` only. Set
+`WEBUI_BIND_HOST=0.0.0.0` if LAN clients must connect directly.
+
+Set `OPENAI_API_KEY` to the API key created in OmniRoute. If the WebUI has already been
+started once, its saved connection settings may take precedence over the environment; in
+that case set the key in the admin connection settings instead.
+
+Set `WEBUI_SECRET_KEY` to the output of `openssl rand -hex 32` and keep it stable.
+Adding it to an existing deployment signs users out once.
 
 Start WebUI:
 
@@ -59,6 +81,10 @@ docker compose up -d
 
 WebUI connects to OmniRoute at `http://omniroute:20128/v1` over
 `horizon-ai_default`. Start OmniRoute first so it creates the shared network.
+
+On a new installation, create the admin account before enabling the WebUI tunnel or
+binding to the LAN. The first account registered becomes the administrator, even with
+public signup disabled.
 
 ## 3. Management tunnel configuration
 
@@ -137,9 +163,19 @@ without checking the SMTP outcome.
 
 The management supervisor keeps the existing Cloudflared connector alive through
 temporary public DNS/HTTPS failures. It does not recreate a healthy connector merely
-because public verification or email delivery is unavailable.
+because public verification or email delivery is unavailable. The delay between
+connectors grows from 5 to 300 seconds and resets once a connector has stayed up for
+10 minutes.
 
-SMTP cannot guarantee exactly-once delivery. Explicit SMTP 4xx responses are retried;
+Before creating a connector, the supervisor sends an unauthenticated request to
+`/v1/chat/completions` on the local origin. It creates the tunnel only if the answer is
+`401`; otherwise it logs the reason and checks again every 60 seconds. This is checked
+before each new connector, not continuously, so do not disable API key enforcement while
+the tunnel is running.
+
+SMTP cannot guarantee exactly-once delivery. Explicit SMTP 4xx responses are retried, as
+are failures before transmission (unresolvable host, failed connection, bad `msmtp`
+configuration);
 5xx responses are terminal; timeouts/ambiguous outcomes and interrupted in-flight
 records are marked uncertain and are not automatically resubmitted. `accepted` means
 the SMTP relay accepted the message, not that it reached an inbox.

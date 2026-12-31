@@ -10,7 +10,7 @@
 
 
 Horizon AI is a self-hosted AI platform that connects a custom WebUI to
-[OmniRoute](https://github.com/cheaperinference/omniroute) for provider management
+[OmniRoute](https://github.com/cheaper-inference/OmniRoute) for provider management
 and OpenAI-compatible model routing.
 
 This repository contains deployment configuration, tunnel supervisors, management
@@ -83,6 +83,11 @@ Never commit API keys, provider credentials, SMTP passwords, recipient lists, pr
 Cloudflare Quick Tunnel URLs are not authentication. Keep WebUI authentication enabled
 and protect OmniRoute's management dashboard with its own login or an authenticated
 reverse proxy.
+
+The management tunnel publishes OmniRoute's `/v1` API together with the dashboard, and
+the dashboard login does not protect that API. Keep `REQUIRE_API_KEY=true`. The
+management supervisor refuses to start the tunnel while anonymous API requests are
+accepted.
 
 The management systemd unit defaults to `NoNewPrivileges=true`. Some `msmtp`
 `passwordeval` configurations may fail under that restriction. If your deployment

@@ -11,8 +11,8 @@ import time
 
 LIB_DIR = Path("/usr/local/lib/horizon-ai")
 sys.path.insert(0, str(LIB_DIR))
-from horizon_ai_health import URL_RE, check, verify, STEADY_INTERVAL
-from horizon_ai_retry import NotifierRetry
+from horizon_ai_health import URL_RE, api_requires_key, check, verify, STEADY_INTERVAL
+from horizon_ai_retry import NotifierRetry, TunnelBackoff, pause
 
 ORIGIN = os.environ.get("HORIZON_AI_MANAGEMENT_ORIGIN", "http://127.0.0.1:20128").rstrip("/")
 CLOUDFLARED = os.environ.get("CLOUDFLARED_BIN", "/usr/local/bin/cloudflared")
@@ -54,7 +54,7 @@ def terminate(proc):
 def run():
     LOG.parent.mkdir(parents=True, exist_ok=True)
     CLOUDFLARED_LOG.parent.mkdir(parents=True, exist_ok=True)
-    backoff = 5
+    backoff = TunnelBackoff()
     stopping = False
     def stop(_sig, _frame):
         nonlocal stopping
@@ -68,11 +68,19 @@ def run():
             time.sleep(5)
         if stopping:
             break
+        # The tunnel publishes /v1 as well as the dashboard. Never expose it unauthenticated.
+        protected, reason = api_requires_key(ORIGIN)
+        if not protected:
+            log(f"Refusing to publish OmniRoute: {reason}. "
+                f"Set REQUIRE_API_KEY=true; checking again in {STEADY_INTERVAL}s.")
+            pause(STEADY_INTERVAL, lambda: stopping)
+            continue
         log("OmniRoute ready; starting management Quick Tunnel.")
         with CLOUDFLARED_LOG.open("w") as cloudlog:
             tunnel = subprocess.Popen([CLOUDFLARED, "tunnel", "--no-autoupdate",
                                        "--url", ORIGIN], stdout=cloudlog,
                                       stderr=subprocess.STDOUT, start_new_session=True)
+            started = time.monotonic()
             url = None
             deadline = time.monotonic() + 180
             while time.monotonic() < deadline and tunnel.poll() is None and not stopping:
@@ -90,9 +98,7 @@ def run():
             if not url:
                 log("Cloudflared did not provide a valid URL; terminating this connector.")
                 terminate(tunnel)
-                if not stopping:
-                    time.sleep(backoff)
-                    backoff = min(backoff * 2, 300)
+                pause(backoff.next_delay(), lambda: stopping)
                 continue
 
             host = URL_RE.fullmatch(url).group(1).lower()
@@ -184,9 +190,9 @@ def run():
             if stopping:
                 terminate(tunnel)
                 break
-            log("Cloudflared connector exited; starting a new tunnel after backoff.")
-            backoff = min(backoff * 2, 300)
-            time.sleep(backoff)
+            delay = backoff.next_delay(time.monotonic() - started)
+            log(f"Cloudflared connector exited; starting a new tunnel in {delay}s.")
+            pause(delay, lambda: stopping)
     log("Management tunnel supervisor stopped.")
     return 0
 
